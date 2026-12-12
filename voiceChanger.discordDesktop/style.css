@@ -1,0 +1,14 @@
+.vc-changer-popout { max-height: 75vh; overflow-y: auto; border: 1px solid #373940; background: #17181c; border-radius: 12px; box-shadow: 0 10px 32px #0009; }
+.vc-changer-panel { box-sizing: border-box; width: min(310px, 86vw); padding: 14px; display: grid; gap: 8px; font: 14px/1.35 var(--font-primary, sans-serif); color-scheme: dark; background: #17181c; color: #f2f3f5; border-radius: 12px; }
+.vc-changer-panel header { display: flex; align-items: center; gap: 8px; color: #fff; font-size: 16px; font-weight: 650; }
+.vc-changer-panel header svg { color: #a8aeff; }
+.vc-changer-panel label, .vc-changer-panel > span, .vc-changer-panel summary { color: #d3d5dd; }
+.vc-changer-panel summary { cursor: pointer; }
+.vc-changer-panel select, .vc-changer-panel option, .vc-changer-panel input { color: #f2f3f5; background: #25262c; }
+.vc-changer-panel select { width: 100%; border: 1px solid #4c4d57; border-radius: 6px; padding: 7px; }
+.vc-changer-status { padding: 6px 8px; color: #e1e3ff; background: #292b3b; border-radius: 5px; }
+.vc-changer-switch { margin-left: auto; min-width: 44px; padding: 4px 9px; color: #e2e3e8; background: #36383f; border-radius: 14px; font-size: 13px; cursor: pointer; }
+.vc-changer-switch[aria-checked="true"] { background: #4148a8; color: #fff; }
+.vc-changer-switch:focus-visible, .vc-changer-panel select:focus-visible { outline: 2px solid #a8aeff; outline-offset: 2px; }
+.vc-changer-panel details[open] summary { margin-bottom: 8px; }
+.vc-changer-panel details button { margin-top: 6px; }

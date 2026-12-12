@@ -486,6 +486,14 @@ export default definePlugin({
         }
     ],
 
+    openManage() {
+        openManageModal();
+    },
+
+    getHubStatus() {
+        return { count: Object.keys(settings.store.tags ?? {}).length };
+    },
+
     contextMenus: {
         "user-context": userContextPatch,
         "user-profile-actions": userContextPatch

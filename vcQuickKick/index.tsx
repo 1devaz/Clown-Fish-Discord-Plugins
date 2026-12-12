@@ -13,16 +13,19 @@ import { definePluginSettings } from "@api/Settings";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { insertTextIntoChatInputBox, openUserProfile, sendMessage } from "@utils/discord";
 import { Logger } from "@utils/Logger";
+import { ModalRoot as ModalRootRaw, ModalSize } from "@utils/modal";
 import definePlugin, { IconProps, OptionType } from "@utils/types";
 import type { RenderModalProps, User } from "@vencord/discord-types";
 import {
-    ChannelMemberStore, ChannelRouter, ChannelStore, ContextMenuApi, FluxDispatcher, GuildMemberStore, GuildStore, Menu, MessageActions, openModal, PermissionsBits, PermissionStore, Popout, RestAPI, SelectedChannelStore,
+    ChannelMemberStore, ChannelRouter, ChannelStore, ContextMenuApi, FluxDispatcher, GuildMemberStore, GuildStore, Menu, MessageActions, openModal, PermissionsBits, PermissionStore, Popout, RelationshipStore, RestAPI, SelectedChannelStore,
     Tooltip, UserStore, UserUtils, useEffect, useRef, useState, useStateFromStores, VoiceStateStore
 } from "@webpack/common";
 
 import { findComponentByCodeLazy } from "@webpack";
 
 import { confirmDialog, Modal, Text, TextInput, toast } from "./ui";
+
+const ModalRoot = ModalRootRaw as any;
 
 const logger = new Logger("VcQuickKick");
 /** deep plain copy: settings.store hands out live proxies, and proxies can't be saved to disk ("could not be cloned") */
@@ -102,7 +105,15 @@ const settings = definePluginSettings({
     unhideCommand: cmd("Unhide command", "{p} unhide"),
     claimCommand: cmd("Claim command", "{p} claim"),
     nameCommand: cmd("Rename command ({text} = new name)", "{p} name {text}"),
-    limitCommand: cmd("User limit command ({text} = number)", "{p} limit {text}")
+    limitCommand: cmd("User limit command ({text} = number)", "{p} limit {text}"),
+    hubTheme: {
+        type: OptionType.CUSTOM,
+        default: "dark" as HubTheme
+    },
+    recentSearches: {
+        type: OptionType.CUSTOM,
+        default: [] as RecentSearchItem[]
+    }
 });
 
 interface ServerConfig { prefix?: string; commands?: Record<string, string>; detected?: string; detectedBot?: string; dialect?: string; }
@@ -645,107 +656,824 @@ async function searchAllServers(query: string): Promise<GlobalHit[]> {
     return [...hits.values()];
 }
 
+type QuickPreset = "in_voice" | "tagged" | "recent_met" | "current_guild" | "friends";
+
+interface RecentSearchItem { id: string; username: string; globalName?: string; avatar?: string; when: number; context?: string; }
+
+function loadRecentSearches(): RecentSearchItem[] {
+    const raw = settings.store.recentSearches;
+    return Array.isArray(raw) ? raw.slice(0, 12) : [];
+}
+
+function saveRecentSearch(m: FoundMember, context?: string) {
+    const list = loadRecentSearches().filter(x => x.id !== m.id);
+    list.unshift({ id: m.id, username: m.username, globalName: m.globalName, avatar: m.avatar, when: Date.now(), context });
+    settings.store.recentSearches = list.slice(0, 12);
+}
+
+function gatherSpotlightPeople(): Array<{ m: FoundMember; inVc: boolean; }> {
+    const out: Array<{ m: FoundMember; inVc: boolean; }> = [];
+    const seenIds = new Set<string>();
+    const me = UserStore.getCurrentUser()?.id;
+    const push = (id: string, inVc: boolean) => {
+        if (!id || id === me || seenIds.has(id) || out.length >= 7) return;
+        const u = UserStore.getUser(id) as any;
+        if (!u) return;
+        seenIds.add(id);
+        out.push({ m: userToMember(u), inVc });
+    };
+
+    const myVc = SelectedChannelStore.getVoiceChannelId();
+    if (myVc) {
+        for (const uid of Object.keys(VoiceStateStore.getVoiceStatesForChannel(myVc) ?? {})) push(uid, true);
+    }
+    for (const gid of Object.keys(GuildStore.getGuilds())) {
+        if (out.length >= 7) break;
+        for (const uid of Object.keys(VoiceStateStore.getVoiceStates(gid) ?? {})) {
+            push(uid, true);
+            if (out.length >= 7) break;
+        }
+    }
+    for (const r of loadRecentSearches()) push(r.id, !!voiceLocation(r.id));
+    for (const uid of Object.keys(seen).sort((a, b) => (seen[b]?.last ?? 0) - (seen[a]?.last ?? 0))) {
+        push(uid, !!voiceLocation(uid));
+    }
+    return out;
+}
+
+function runQuickPreset(preset: QuickPreset): GlobalHit[] {
+    const me = UserStore.getCurrentUser()?.id;
+    const guilds = GuildStore.getGuilds();
+    const hits = new Map<string, GlobalHit>();
+    const addId = (uid: string, gid?: string) => {
+        if (!uid || uid === me) return;
+        const u = UserStore.getUser(uid) as any;
+        if (!u) return;
+        const m = gid ? (memberOf(gid, uid) ?? userToMember(u)) : userToMember(u);
+        const h = hits.get(uid) ?? { m, servers: [] };
+        if (gid && guilds[gid] && !h.servers.some(s => s.id === gid)) h.servers.push(serverBrief(gid, guilds[gid]));
+        hits.set(uid, h);
+    };
+
+    if (preset === "in_voice") {
+        for (const gid of Object.keys(guilds)) {
+            for (const uid of Object.keys(VoiceStateStore.getVoiceStates(gid) ?? {})) addId(uid, gid);
+        }
+    } else if (preset === "tagged") {
+        const tagger = (Vencord.Plugins.plugins as any).VcTagger;
+        const tags = tagger?.settings?.store?.tags ?? {};
+        for (const uid of Object.keys(tags)) addId(uid);
+    } else if (preset === "recent_met") {
+        for (const uid of Object.keys(seen).sort((a, b) => (seen[b]?.last ?? 0) - (seen[a]?.last ?? 0))) addId(uid);
+    } else if (preset === "current_guild") {
+        const gid = ChannelStore.getChannel(SelectedChannelStore.getChannelId()!)?.guild_id ?? currentGuildId();
+        if (gid) for (const uid of localCandidateIds(gid).slice(0, 80)) addId(uid, gid);
+    } else if (preset === "friends") {
+        for (const uid of (RelationshipStore?.getFriendIDs?.() ?? []).slice(0, 80)) addId(uid);
+    }
+    return [...hits.values()];
+}
+
 function SearchMembersModal({ modalProps }: { modalProps: RenderModalProps; }) {
+    const [theme, toggleTheme] = useHubTheme();
     const [query, setQuery] = useState("");
+    const [preset, setPreset] = useState<QuickPreset | null>(null);
     const [results, setResults] = useState<GlobalHit[] | null>(null);
     const [loading, setLoading] = useState(false);
+    const [selectedIdx, setSelectedIdx] = useState(0);
+    const [recents, setRecents] = useState<RecentSearchItem[]>(loadRecentSearches);
+    const inputRef = useRef<HTMLInputElement>(null);
+
+    const spotlight = gatherSpotlightPeople();
 
     useEffect(() => {
         const q = query.trim();
-        if (!q) { setResults(null); setLoading(false); return; }
+        if (!q && !preset) { setResults(null); setLoading(false); return; }
+        if (preset && !q) {
+            setResults(runQuickPreset(preset));
+            setLoading(false);
+            setSelectedIdx(0);
+            return;
+        }
         setLoading(true);
-        // a slow older search must not overwrite the results of a newer one
         let stale = false;
         const timer = setTimeout(async () => {
             const r = await searchAllServers(q);
             if (stale) return;
             setResults(r);
             setLoading(false);
-        }, 300);
+            setSelectedIdx(0);
+        }, 250);
         return () => { stale = true; clearTimeout(timer); };
-    }, [query]);
+    }, [query, preset]);
 
-    const mention = (m: FoundMember) => {
+    const sortedResults = results
+        ? [...results]
+            .map(h => ({ ...h, voice: voiceLocation(h.m.id) }))
+            .sort((a, b) => Number(!!b.voice) - Number(!!a.voice))
+        : [];
+
+    const mention = (m: FoundMember, voice?: VoiceLoc | null) => {
+        saveRecentSearch(m, voice ? `In ${voice.name}` : undefined);
+        setRecents(loadRecentSearches());
         insertTextIntoChatInputBox(`<@${m.id}> `);
         modalProps.onClose();
         toast(`Added @${m.globalName ?? m.username} to the chat box`, "success");
     };
 
+    const inspectProfile = (m: FoundMember, voice?: VoiceLoc | null) => {
+        saveRecentSearch(m, voice ? `In ${voice.name}` : undefined);
+        setRecents(loadRecentSearches());
+        openUserProfile(m.id);
+    };
+
+    const onKeyDown = (e: React.KeyboardEvent) => {
+        if (!sortedResults.length) return;
+        if (e.key === "ArrowDown") {
+            e.preventDefault();
+            setSelectedIdx(i => (i + 1) % sortedResults.length);
+        } else if (e.key === "ArrowUp") {
+            e.preventDefault();
+            setSelectedIdx(i => (i - 1 + sortedResults.length) % sortedResults.length);
+        } else if (e.key === "Enter") {
+            const hit = sortedResults[Math.min(selectedIdx, sortedResults.length - 1)];
+            if (hit) {
+                e.preventDefault();
+                mention(hit.m, hit.voice);
+            }
+        }
+    };
+
+    const showHome = !query.trim() && !preset;
+    const clampedIdx = sortedResults.length ? Math.min(selectedIdx, sortedResults.length - 1) : 0;
+
     return (
-        <Modal {...modalProps} title="Find members" subtitle="Across every server you're in — people in a voice channel show up first" size="md">
-            <TextInput value={query} onChange={v => setQuery(inputText(v))} placeholder="Name or user ID…" autoFocus />
-            {loading && <Text variant="text-sm/normal" style={{ marginTop: 8 }}>Searching…</Text>}
-            {!loading && results !== null && results.length === 0 && <Text variant="text-sm/normal" style={{ marginTop: 8 }}>No match. Try their user ID or exact username — people can use a different nickname in each server.</Text>}
-            {!loading && results !== null && results.length > 0 && (
-                <table className="vc-qk-table" style={{ marginTop: 10 }}>
-                    <thead>
-                        <tr>
-                            <th>User</th>
-                            <th>Server(s)</th>
-                            <th>ID</th>
-                            <th>Actions</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {[...results]
-                            .map(h => ({ ...h, voice: voiceLocation(h.m.id) }))
-                            .sort((a, b) => Number(!!b.voice) - Number(!!a.voice))
-                            .map(({ m, servers, voice }) => (
-                            <tr key={m.id}>
-                                <td>
-                                    <div className="vc-qk-table-user">
-                                        <img className="vc-qk-table-avatar" src={apiAvatarUrl(m)} alt="" loading="lazy" title="Click to view profile" onClick={() => openUserProfile(m.id)} />
-                                        <div className="vc-qk-table-namecol">
-                                            <span className="vc-qk-table-link" title="Click to view profile" onClick={() => openUserProfile(m.id)}>{m.globalName ?? m.username}</span>
-                                            <span className="vc-quickkick-log-meta">@{m.username}</span>
-                                            {voice && (
-                                                <span
-                                                    className="vc-qk-voice"
-                                                    title={`In voice: ${voice.name}${voice.server ? ` · ${voice.server}` : ""} — click to go there`}
-                                                    onClick={() => goToChannel(voice.channelId, modalProps.onClose)}
-                                                >🔊 {voice.name}{voice.server ? ` · ${voice.server}` : ""}</span>
-                                            )}
-                                        </div>
-                                    </div>
-                                </td>
-                                <td>
-                                    {servers.length ? (
-                                        <div className="vc-qk-servers">
-                                            {servers.map(s => (
-                                                <span key={s.id} className="vc-qk-server" title={s.name} aria-label={s.name}>
-                                                    {s.icon
-                                                        ? <img className="vc-qk-server-icon" src={s.icon} alt={s.name} loading="lazy" />
-                                                        : <span className="vc-qk-server-icon vc-qk-server-letter">{s.short[0]}</span>}
+        <ModalRoot {...modalProps} size={ModalSize.SMALL} className="vc-fm-modal-root">
+            <div className="vc-hub-cp vc-fm-shell" data-theme={theme} onKeyDown={onKeyDown}>
+                <div className="vc-fm-topbar">
+                    <button
+                        className="vc-fm-icon-circle"
+                        title={showHome ? "Jump to Join Log" : "Back to Discover"}
+                        onClick={() => {
+                            if (!showHome) { setQuery(""); setPreset(null); }
+                            else { modalProps.onClose(); openModal(p => <ErrorBoundary><JoinLogModal modalProps={p} /></ErrorBoundary>); }
+                        }}
+                    >
+                        {showHome ? (
+                            <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+                                <path d="M3 3v5h5" />
+                                <path d="M12 7v5l3 2" />
+                            </svg>
+                        ) : (
+                            <span style={{ fontSize: 12, fontWeight: 600 }}>←</span>
+                        )}
+                    </button>
+                    <span className="vc-fm-top-title">Find Member</span>
+                    <div className="vc-fm-top-right">
+                        <button className="vc-hub-theme-btn" onClick={toggleTheme} title="Switch Dark / White mode">
+                            {theme === "dark" ? "☀ Light" : "🌙 Dark"}
+                        </button>
+                        <button className="vc-fm-icon-circle" onClick={modalProps.onClose} aria-label="Close">✕</button>
+                    </div>
+                </div>
+
+                <div className="vc-fm-hero">
+                    {showHome && (
+                        <div className="vc-fm-hero-sub">Search across every server — voice users appear first</div>
+                    )}
+                    <div className="vc-fm-pill-search">
+                        <svg className="vc-hub-search-icon" width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+                            <circle cx="11" cy="11" r="7" />
+                            <path d="M21 21l-4.3-4.3" />
+                        </svg>
+                        <input
+                            ref={inputRef}
+                            className="vc-hub-search-input"
+                            value={query}
+                            onChange={e => { setQuery(e.currentTarget.value); if (preset) setPreset(null); }}
+                            placeholder="Name, nickname, or user ID…"
+                            autoFocus
+                        />
+                        {(query || preset) && (
+                            <button className="vc-hub-clear-x" onClick={() => { setQuery(""); setPreset(null); }} aria-label="Clear search">✕</button>
+                        )}
+                    </div>
+                </div>
+
+                <div className="vc-fm-body">
+                    {showHome ? (
+                        <>
+                            {spotlight.length > 0 && (
+                                <>
+                                    <div className="vc-fm-section-label">Active in Voice & Recent</div>
+                                    <div className="vc-fm-avatars">
+                                        {spotlight.slice(0, 6).map(({ m, inVc }) => (
+                                            <button
+                                                key={m.id}
+                                                className="vc-fm-avatar-btn"
+                                                title={`${m.globalName ?? m.username}${inVc ? " (in voice)" : ""}`}
+                                                onClick={() => setQuery(m.username)}
+                                            >
+                                                <span className={"vc-fm-avatar-ring" + (inVc ? " vc-fm-avatar-ring-vc" : "")}>
+                                                    <img className="vc-fm-avatar-img" src={apiAvatarUrl(m)} alt="" loading="lazy" />
                                                 </span>
-                                            ))}
-                                        </div>
-                                    ) : <span className="vc-quickkick-log-meta">—</span>}
-                                </td>
-                                <td><span className="vc-quickkick-log-id" title="Click to mention them in the chat box" onClick={() => mention(m)}>{m.id}</span></td>
-                                <td>
-                                    <div className="vc-qk-table-actions">
-                                        {voice && <button className="vc-qk-table-action vc-qk-action-voice" onClick={() => goToChannel(voice.channelId, modalProps.onClose)}>Go to VC</button>}
-                                        <button className="vc-qk-table-action" onClick={() => mention(m)}>Mention</button>
-                                        <button className="vc-qk-table-action" onClick={() => openUserProfile(m.id)}>Profile</button>
+                                                <span className="vc-fm-avatar-name">{m.globalName ?? m.username}</span>
+                                            </button>
+                                        ))}
                                     </div>
-                                </td>
-                            </tr>
-                        ))}
-                    </tbody>
-                </table>
+                                </>
+                            )}
+
+                            <div className="vc-fm-section-label">Quick Filters</div>
+                            <div className="vc-fm-prompts">
+                                <button className="vc-fm-prompt-chip" onClick={() => setPreset("in_voice")}>
+                                    <span style={{ color: "#22c55e" }}>🔊</span> In Voice
+                                </button>
+                                <button className="vc-fm-prompt-chip" onClick={() => setPreset("tagged")}>
+                                    <span style={{ color: "#f43f5e" }}>🏷</span> Tagged
+                                </button>
+                                <button className="vc-fm-prompt-chip" onClick={() => setPreset("recent_met")}>
+                                    <span style={{ color: "#8b5cf6" }}>🕒</span> Recent
+                                </button>
+                                <button className="vc-fm-prompt-chip" onClick={() => setPreset("current_guild")}>
+                                    <span style={{ color: "#3b82f6" }}>🛡</span> Server
+                                </button>
+                                <button className="vc-fm-prompt-chip" onClick={() => setPreset("friends")}>
+                                    <span style={{ color: "#f59e0b" }}>🤝</span> Friends
+                                </button>
+                            </div>
+
+                            <div className="vc-fm-features">
+                                <button className="vc-fm-feature" onClick={() => inputRef.current?.focus()}>
+                                    <span className="vc-fm-feature-ico vc-fm-ico-amber">
+                                        <svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}><path d="M4 9h16M4 15h16M10 3 8 21M16 3l-2 18" /></svg>
+                                    </span>
+                                    <span>By ID</span>
+                                </button>
+                                <button className="vc-fm-feature" onClick={() => setPreset("in_voice")}>
+                                    <span className="vc-fm-feature-ico vc-fm-ico-rose">
+                                        <svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /></svg>
+                                    </span>
+                                    <span>In VC</span>
+                                </button>
+                                <button className="vc-fm-feature" onClick={() => { modalProps.onClose(); openBulk(); }}>
+                                    <span className="vc-fm-feature-ico vc-fm-ico-violet">
+                                        <svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /></svg>
+                                    </span>
+                                    <span>Bulk</span>
+                                </button>
+                                <button className="vc-fm-feature" onClick={() => { modalProps.onClose(); openModal(p => <ErrorBoundary><JoinLogModal modalProps={p} /></ErrorBoundary>); }}>
+                                    <span className="vc-fm-feature-ico vc-fm-ico-cyan">
+                                        <svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" /></svg>
+                                    </span>
+                                    <span>Join Log</span>
+                                </button>
+                            </div>
+
+                            {recents.length > 0 && (
+                                <>
+                                    <div className="vc-fm-recent-head">
+                                        <span className="vc-fm-section-label" style={{ margin: 0 }}>Your Searches ›</span>
+                                        <button
+                                            className="vc-hub-pill"
+                                            onClick={() => {
+                                                settings.store.recentSearches = [];
+                                                setRecents([]);
+                                            }}
+                                        >
+                                            Clear
+                                        </button>
+                                    </div>
+                                    <div className="vc-fm-recent-card">
+                                        {recents.slice(0, 3).map(r => (
+                                            <div key={r.id} className="vc-fm-recent-row" onClick={() => setQuery(r.id)}>
+                                                <img className="vc-fm-recent-avatar" src={apiAvatarUrl(r)} alt="" loading="lazy" />
+                                                <div className="vc-fm-result-main">
+                                                    <span className="vc-fm-result-title">{r.globalName ?? r.username}</span>
+                                                    <span className="vc-fm-result-sub">@{r.username}{r.context ? ` · ${r.context}` : ""} · {ago(r.when)}</span>
+                                                </div>
+                                                <span className="vc-hub-badge">Lookup ↗</span>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </>
+                            )}
+                        </>
+                    ) : loading ? (
+                        <div className="vc-hub-empty">
+                            <div className="vc-hub-empty-title">Searching…</div>
+                            <div className="vc-hub-empty-sub">Checking loaded servers and cached members.</div>
+                        </div>
+                    ) : sortedResults.length === 0 ? (
+                        <div className="vc-hub-empty">
+                            <div className="vc-hub-empty-title">No matches found</div>
+                            <div className="vc-hub-empty-sub">Try their exact user ID or username, or clear the active filter.</div>
+                            <button className="vc-hub-pill" onClick={() => { setQuery(""); setPreset(null); }}>Clear filters</button>
+                        </div>
+                    ) : (
+                        <>
+                            <div className="vc-hub-sec">
+                                <span>{preset ? preset.replace("_", " ") : "Matches"}</span>
+                                <span className="vc-hub-sec-cnt">{sortedResults.length}</span>
+                            </div>
+                            {sortedResults.map(({ m, servers, voice }, i) => (
+                                <div
+                                    key={m.id}
+                                    className={"vc-fm-result-row" + (i === clampedIdx ? " vc-fm-result-row-sel" : "")}
+                                    onMouseEnter={() => setSelectedIdx(i)}
+                                >
+                                    <img
+                                        className="vc-fm-recent-avatar"
+                                        src={apiAvatarUrl(m)}
+                                        alt=""
+                                        loading="lazy"
+                                        style={{ cursor: "pointer" }}
+                                        onClick={() => inspectProfile(m, voice)}
+                                    />
+                                    <div className="vc-fm-result-main">
+                                        <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                                            <span className="vc-fm-result-title" onClick={() => inspectProfile(m, voice)}>
+                                                {m.globalName ?? m.username}
+                                            </span>
+                                            <span className="vc-fm-result-sub">@{m.username}</span>
+                                        </div>
+                                        <div className="vc-fm-result-sub">
+                                            {voice
+                                                ? <span className="vc-qk-voice" onClick={() => goToChannel(voice.channelId, modalProps.onClose)}>🔊 {voice.name}{voice.server ? ` · ${voice.server}` : ""}</span>
+                                                : <span>{servers.length ? servers.map(s => s.name).slice(0, 3).join(" · ") : m.id}</span>}
+                                        </div>
+                                    </div>
+                                    <div className="vc-fm-result-actions">
+                                        {voice && (
+                                            <button className="vc-hub-pill vc-hub-badge-on" onClick={() => goToChannel(voice.channelId, modalProps.onClose)}>
+                                                Go to VC
+                                            </button>
+                                        )}
+                                        <button className="vc-hub-pill" onClick={() => mention(m, voice)}>Mention</button>
+                                        <button className="vc-hub-pill" onClick={() => inspectProfile(m, voice)}>Profile</button>
+                                    </div>
+                                </div>
+                            ))}
+                        </>
+                    )}
+                </div>
+
+                <div className="vc-hub-footer">
+                    <div className="vc-hub-footer-hints">
+                        <span className="vc-hub-hint"><span className="vc-hub-kbd">↑↓</span> Select</span>
+                        <span className="vc-hub-hint"><span className="vc-hub-kbd">↵</span> Mention</span>
+                        <span className="vc-hub-hint"><span className="vc-hub-kbd">ESC</span> Close</span>
+                    </div>
+                    <span>{theme === "dark" ? "Dark" : "White"} mode</span>
+                </div>
+            </div>
+        </ModalRoot>
+    );
+}
+
+const CLOWNFISH_ICON = "data:image/png;base64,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";
+
+type HubView = "hub" | "vc" | "changer" | "transcript" | "nk";
+type HubCategory = "all" | "voice" | "utility" | "notifications";
+type HubTheme = "dark" | "light";
+
+const getHubTheme = (): HubTheme => settings.store.hubTheme === "light" ? "light" : "dark";
+const setHubTheme = (next: HubTheme) => {
+    settings.store.hubTheme = next;
+    window.dispatchEvent(new CustomEvent("vc-cp-theme", { detail: next }));
+};
+function useHubTheme(): [HubTheme, () => void] {
+    const [theme, setTheme] = useState<HubTheme>(getHubTheme);
+    useEffect(() => {
+        const onTheme = (e: Event) => setTheme((e as CustomEvent<HubTheme>).detail ?? getHubTheme());
+        window.addEventListener("vc-cp-theme", onTheme);
+        return () => window.removeEventListener("vc-cp-theme", onTheme);
+    }, []);
+    return [theme, () => setHubTheme(theme === "dark" ? "light" : "dark")];
+}
+
+function ClownfishIcon() {
+    return <img className="vc-hub-fish" src={CLOWNFISH_ICON} alt="" />;
+}
+
+function HubToolIcon({ kind, size = 16 }: { kind: "find" | "vc" | "changer" | "transcript" | "tagger" | "nk" | "bolt" | "broom"; size?: number; }) {
+    const paths: Record<typeof kind, React.ReactNode> = {
+        find: (
+            <>
+                <circle cx="11" cy="11" r="7" />
+                <path d="M21 21l-4.3-4.3" />
+            </>
+        ),
+        vc: <path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" />,
+        changer: <path d="M3 10v4m4-8v12m5-16v20m5-16v12m4-8v4" />,
+        transcript: (
+            <>
+                <path d="M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-9l-5 4v-4H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z" />
+                <path d="M7 9h6M7 13h10" />
+            </>
+        ),
+        tagger: (
+            <>
+                <path d="M3 4h9l9 9-8 8-10-10z" />
+                <circle cx="8" cy="8" r="1" />
+            </>
+        ),
+        nk: (
+            <>
+                <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+                <path d="M17 17H4a1 1 0 0 1-.8-1.6l1.3-1.7A5 5 0 0 0 5.5 10.6V9a6.5 6.5 0 0 1 11.4-4.2" />
+                <path d="M18.5 11.4V9a6.5 6.5 0 0 0-.2-1.5" />
+                <path d="M21 21 3 3" />
+            </>
+        ),
+        bolt: <path d="M13 2 4 14h7l-1 8 9-12h-7z" />,
+        broom: <path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14" />
+    };
+    return (
+        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+            {paths[kind]}
+        </svg>
+    );
+}
+
+function VoiceManagerFallback({ close }: { close: () => void; }) {
+    return (
+        <div className="vc-hub-vc-empty">
+            <div className="vc-hub-vc-msg">Not currently in a voice channel.</div>
+            <div className="vc-hub-vc-btns">
+                <button className="vc-hub-pill" onClick={() => { close(); openBulk(); }}>Bulk kick / permit</button>
+                <button className="vc-hub-pill" onClick={() => { close(); openModal(p => <ErrorBoundary><JoinLogModal modalProps={p} /></ErrorBoundary>); }}>VC join log ({joinLog.length})</button>
+                <button className="vc-hub-pill" onClick={() => { close(); openServerCommands(); }}>Server commands</button>
+            </div>
+        </div>
+    );
+}
+
+function ClownfishHubPopout({ close }: { close: () => void; }) {
+    const [theme, toggleTheme] = useHubTheme();
+    const [view, setView] = useState<HubView>("hub");
+    const [cat, setCat] = useState<HubCategory>("all");
+    const [query, setQuery] = useState("");
+    const [selectedIdx, setSelectedIdx] = useState(0);
+    const [, tick] = useState(0);
+    const myChan = useStateFromStores([SelectedChannelStore], () => SelectedChannelStore.getVoiceChannelId());
+
+    useEffect(() => {
+        const t = setInterval(() => tick(x => x + 1), 1000);
+        return () => clearInterval(t);
+    }, []);
+
+    const plugins = Vencord.Plugins.plugins as Record<string, any>;
+    const voiceChanger = plugins.VoiceChanger;
+    const transcriber = plugins.VcTranscriber;
+    const tagger = plugins.VcTagger;
+    const notifKiller = plugins["Notifications Killer"];
+
+    const vcName = myChan ? (ChannelStore.getChannel(myChan) as any)?.name || "Voice" : null;
+    const changerSt = voiceChanger?.started ? voiceChanger.getHubStatus?.() : null;
+    const trSt = transcriber?.started ? transcriber.getHubStatus?.() : null;
+    const tagSt = tagger?.started ? tagger.getHubStatus?.() : null;
+    const nkSt = notifKiller?.started ? notifKiller.getHubStatus?.() : null;
+
+    const tools: Array<{
+        id: string;
+        cat: Exclude<HubCategory, "all">;
+        icon: "find" | "vc" | "changer" | "transcript" | "tagger" | "nk";
+        name: string;
+        desc: string;
+        badge?: string;
+        badgeKind?: "on" | "live" | "warn" | "off";
+        disabled?: boolean;
+        modal?: boolean;
+        onClick(): void;
+    }> = [
+        {
+            id: "find",
+            cat: "utility",
+            icon: "find",
+            name: "Find Member",
+            desc: "Search users across all servers",
+            modal: true,
+            onClick: () => { close(); openSearchMembers(); }
+        },
+        {
+            id: "vc",
+            cat: "voice",
+            icon: "vc",
+            name: "Voice Manager",
+            desc: "Lock, hide, kick, bulk & join log",
+            badge: vcName ? vcName : "Standby",
+            badgeKind: vcName ? "on" : undefined,
+            onClick: () => setView("vc")
+        },
+        {
+            id: "changer",
+            cat: "voice",
+            icon: "changer",
+            name: "Voice Changer",
+            desc: "Fish Audio voice relay",
+            badge: !voiceChanger?.started ? "Off" : changerSt?.active ? "Live" : changerSt?.armed ? "Ready" : "Off",
+            badgeKind: !voiceChanger?.started ? "off" : changerSt?.active ? "on" : undefined,
+            disabled: !voiceChanger?.started,
+            onClick: () => setView("changer")
+        },
+        {
+            id: "transcript",
+            cat: "voice",
+            icon: "transcript",
+            name: "Voice Transcript",
+            desc: "Live Whisper speech-to-text",
+            badge: !transcriber?.started ? "Off" : trSt?.running ? "Live" : trSt?.lines ? `${trSt.lines} lines` : undefined,
+            badgeKind: !transcriber?.started ? "off" : trSt?.running ? "live" : undefined,
+            disabled: !transcriber?.started,
+            onClick: () => setView("transcript")
+        },
+        {
+            id: "tagger",
+            cat: "utility",
+            icon: "tagger",
+            name: "Voice Tagger",
+            desc: "Tagged users & VC join alerts",
+            badge: !tagger?.started ? "Off" : tagSt?.count ? `${tagSt.count} tagged` : undefined,
+            badgeKind: !tagger?.started ? "off" : undefined,
+            disabled: !tagger?.started,
+            modal: true,
+            onClick: () => { close(); tagger?.openManage?.(); }
+        },
+        {
+            id: "nk",
+            cat: "notifications",
+            icon: "nk",
+            name: "Notifications Killer",
+            desc: "Silence servers, @everyone & badges",
+            badge: !notifKiller?.started ? "Off" : nkSt?.blocked ? `${nkSt.blocked} blocked` : nkSt?.killed ? `${nkSt.killed}/${nkSt.total}` : undefined,
+            badgeKind: !notifKiller?.started ? "off" : nkSt?.blocked ? "warn" : nkSt?.active ? "on" : undefined,
+            disabled: !notifKiller?.started,
+            onClick: () => setView("nk")
+        }
+    ];
+
+    const quickActions = [
+        {
+            id: "qa-nk-mgr",
+            cat: "notifications" as const,
+            icon: "bolt" as const,
+            name: "Notifications Manager",
+            desc: "All servers & blocked pings log",
+            badge: "Modal",
+            disabled: !notifKiller?.started,
+            onClick: () => { close(); notifKiller?.openManage?.(); }
+        },
+        {
+            id: "qa-nk-ack",
+            cat: "notifications" as const,
+            icon: "broom" as const,
+            name: "Clear server badges",
+            desc: "Mark all unread server channels read",
+            badge: "Ack",
+            disabled: !notifKiller?.started,
+            onClick: () => { notifKiller?.clearAllBadges?.(); }
+        }
+    ];
+
+    const q = query.trim().toLowerCase();
+    const filteredTools = tools.filter(t => {
+        if (cat !== "all" && t.cat !== cat) return false;
+        if (!q) return true;
+        return t.name.toLowerCase().includes(q) || t.desc.toLowerCase().includes(q);
+    });
+    const filteredQuick = quickActions.filter(a => {
+        if (cat !== "all" && a.cat !== cat) return false;
+        if (!q) return true;
+        return a.name.toLowerCase().includes(q) || a.desc.toLowerCase().includes(q);
+    });
+    const combined = [...filteredTools, ...filteredQuick];
+    const clampedIdx = combined.length ? Math.min(selectedIdx, combined.length - 1) : 0;
+
+    const onKeyDown = (e: React.KeyboardEvent) => {
+        if (view !== "hub") {
+            if (e.key === "Escape") { e.stopPropagation(); setView("hub"); }
+            return;
+        }
+        if (e.key === "ArrowDown" && combined.length) {
+            e.preventDefault();
+            setSelectedIdx(i => (i + 1) % combined.length);
+        } else if (e.key === "ArrowUp" && combined.length) {
+            e.preventDefault();
+            setSelectedIdx(i => (i - 1 + combined.length) % combined.length);
+        } else if (e.key === "Enter" && combined.length) {
+            e.preventDefault();
+            const pick = combined[clampedIdx];
+            if (pick && !pick.disabled) pick.onClick();
+        }
+    };
+
+    const topTabs: Array<{ id: HubView | "find" | "tagger"; label?: string; icon?: "find" | "vc" | "changer" | "transcript" | "tagger" | "nk"; tooltip: string; dot?: "on" | "live"; disabled?: boolean; onClick(): void; }> = [
+        { id: "hub", label: "All", tooltip: "All tools", onClick: () => setView("hub") },
+        { id: "find", icon: "find", tooltip: "Find Member", onClick: () => { close(); openSearchMembers(); } },
+        { id: "vc", icon: "vc", tooltip: "Voice Manager", dot: vcName ? "on" : undefined, onClick: () => setView("vc") },
+        { id: "changer", icon: "changer", tooltip: "Voice Changer", dot: changerSt?.active ? "on" : undefined, disabled: !voiceChanger?.started, onClick: () => setView("changer") },
+        { id: "transcript", icon: "transcript", tooltip: "Voice Transcript", dot: trSt?.running ? "live" : undefined, disabled: !transcriber?.started, onClick: () => setView("transcript") },
+        { id: "tagger", icon: "tagger", tooltip: "Voice Tagger", disabled: !tagger?.started, onClick: () => { close(); tagger?.openManage?.(); } },
+        { id: "nk", icon: "nk", tooltip: "Notifications Killer", dot: nkSt?.active ? "on" : undefined, disabled: !notifKiller?.started, onClick: () => setView("nk") }
+    ];
+
+    return (
+        <div className="vc-hub-cp vc-hub-popout" data-theme={theme} role="dialog" aria-label="Plugins Hub" onKeyDown={onKeyDown}>
+            <div className="vc-hub-searchbar">
+                <img className="vc-hub-fish" src={CLOWNFISH_ICON} alt="" />
+                {view === "hub" ? (
+                    <input
+                        className="vc-hub-search-input"
+                        value={query}
+                        onChange={e => { setQuery(e.currentTarget.value); setSelectedIdx(0); }}
+                        placeholder="Search tools or actions…"
+                        autoFocus
+                    />
+                ) : (
+                    <span className="vc-hub-search-input" style={{ fontWeight: 600 }}>
+                        {view === "vc" ? "Voice Manager" : view === "changer" ? "Voice Changer" : view === "transcript" ? "Voice Transcript" : "Notifications Killer"}
+                    </span>
+                )}
+                {view === "hub" && query && (
+                    <button className="vc-hub-clear-x" onClick={() => setQuery("")} aria-label="Clear search">✕</button>
+                )}
+                {view !== "hub" && (
+                    <button className="vc-hub-theme-btn" onClick={() => setView("hub")}>← All</button>
+                )}
+                <button className="vc-hub-theme-btn" onClick={toggleTheme} title="Switch Dark / White mode">
+                    {theme === "dark" ? "☀ Light" : "🌙 Dark"}
+                </button>
+            </div>
+
+            <div className="vc-hub-tabs" role="tablist" aria-label="Tools">
+                {topTabs.map(t => (
+                    <button
+                        key={t.id}
+                        role="tab"
+                        aria-selected={view === t.id}
+                        title={t.tooltip}
+                        disabled={t.disabled}
+                        className={"vc-hub-tab" + (view === t.id ? " vc-hub-tab-on" : "")}
+                        onClick={t.onClick}
+                    >
+                        {t.icon ? <HubToolIcon kind={t.icon} size={15} /> : <span>{t.label}</span>}
+                        {t.dot && <span className={"vc-hub-tab-dot" + (t.dot === "live" ? " vc-hub-tab-dot-live" : "")} />}
+                    </button>
+                ))}
+            </div>
+
+            {view === "hub" && (
+                <div className="vc-hub-pills" role="group" aria-label="Filter category">
+                    {([
+                        { id: "all", label: "All" },
+                        { id: "voice", label: "Voice" },
+                        { id: "utility", label: "Utility" },
+                        { id: "notifications", label: "Notifications" }
+                    ] as const).map(p => (
+                        <button
+                            key={p.id}
+                            className={"vc-hub-pill" + (cat === p.id ? " vc-hub-pill-on" : "")}
+                            onClick={() => { setCat(p.id); setSelectedIdx(0); }}
+                        >
+                            {p.label}
+                        </button>
+                    ))}
+                </div>
             )}
-        </Modal>
+
+            <div className={"vc-hub-body" + (view !== "hub" ? " vc-hub-subview" : "")}>
+                {view === "hub" ? (
+                    combined.length === 0 ? (
+                        <div className="vc-hub-empty">
+                            <div className="vc-hub-empty-title">No matches found</div>
+                            <div className="vc-hub-empty-sub">No tools match "{query.trim()}".</div>
+                            <button className="vc-hub-pill" onClick={() => { setQuery(""); setCat("all"); }}>Clear filters</button>
+                        </div>
+                    ) : (
+                        <>
+                            {filteredTools.length > 0 && (
+                                <>
+                                    <div className="vc-hub-sec">
+                                        <span>Tools</span>
+                                        <span className="vc-hub-sec-cnt">{filteredTools.length}</span>
+                                    </div>
+                                    {filteredTools.map((it, i) => (
+                                        <button
+                                            key={it.id}
+                                            role="menuitem"
+                                            className={"vc-hub-item" + (i === clampedIdx ? " vc-hub-item-sel" : "")}
+                                            disabled={it.disabled}
+                                            onMouseEnter={() => setSelectedIdx(i)}
+                                            onClick={it.onClick}
+                                        >
+                                            <span className="vc-hub-item-icon"><HubToolIcon kind={it.icon} /></span>
+                                            <span className="vc-hub-item-line">
+                                                <span className="vc-hub-item-name">{it.name}</span>
+                                                <span className="vc-hub-item-desc">· {it.desc}</span>
+                                            </span>
+                                            {it.badge && (
+                                                <span className={"vc-hub-badge" + (it.badgeKind ? ` vc-hub-badge-${it.badgeKind}` : "")}>
+                                                    {it.badge}
+                                                </span>
+                                            )}
+                                            <span className="vc-hub-arrow">{it.modal ? "↗" : "›"}</span>
+                                        </button>
+                                    ))}
+                                </>
+                            )}
+                            {filteredQuick.length > 0 && (
+                                <>
+                                    <div className="vc-hub-sec">
+                                        <span>Quick actions</span>
+                                        <span className="vc-hub-sec-cnt">{filteredQuick.length}</span>
+                                    </div>
+                                    {filteredQuick.map((it, j) => {
+                                        const idx = filteredTools.length + j;
+                                        return (
+                                            <button
+                                                key={it.id}
+                                                role="menuitem"
+                                                className={"vc-hub-item" + (idx === clampedIdx ? " vc-hub-item-sel" : "")}
+                                                disabled={it.disabled}
+                                                onMouseEnter={() => setSelectedIdx(idx)}
+                                                onClick={it.onClick}
+                                            >
+                                                <span className="vc-hub-item-icon"><HubToolIcon kind={it.icon} /></span>
+                                                <span className="vc-hub-item-line">
+                                                    <span className="vc-hub-item-name">{it.name}</span>
+                                                    <span className="vc-hub-item-desc">· {it.desc}</span>
+                                                </span>
+                                                <span className="vc-hub-badge">{it.badge}</span>
+                                            </button>
+                                        );
+                                    })}
+                                </>
+                            )}
+                        </>
+                    )
+                ) : (
+                    <>
+                        {view === "vc" && (myChan
+                            ? <VcPanelContent channelId={myChan} close={close} />
+                            : <VoiceManagerFallback close={close} />)}
+                        {view === "changer" && (voiceChanger?.started
+                            ? voiceChanger.renderPanel?.()
+                            : <div className="vc-hub-vc-empty"><div className="vc-hub-vc-msg">Enable VoiceChanger in Vencord Plugins first.</div></div>)}
+                        {view === "transcript" && (transcriber?.started
+                            ? transcriber.renderPanel?.()
+                            : <div className="vc-hub-vc-empty"><div className="vc-hub-vc-msg">Enable VcTranscriber in Vencord Plugins first.</div></div>)}
+                        {view === "nk" && (notifKiller?.started
+                            ? notifKiller.renderPanel?.(close, theme)
+                            : <div className="vc-hub-vc-empty"><div className="vc-hub-vc-msg">Enable Notifications Killer in Vencord Plugins first.</div></div>)}
+                    </>
+                )}
+            </div>
+
+            <div className="vc-hub-footer">
+                <div className="vc-hub-footer-hints">
+                    {view === "hub" ? (
+                        <>
+                            <span className="vc-hub-hint"><span className="vc-hub-kbd">↑↓</span> Select</span>
+                            <span className="vc-hub-hint"><span className="vc-hub-kbd">↵</span> Open</span>
+                        </>
+                    ) : (
+                        <span className="vc-hub-hint"><span className="vc-hub-kbd">ESC</span> Back</span>
+                    )}
+                </div>
+                <span>{theme === "dark" ? "Dark" : "White"} mode</span>
+            </div>
+        </div>
     );
 }
 
 function FindMembersToolbarButton() {
+    const buttonRef = useRef(null);
+    const [show, setShow] = useState(false);
+
     return (
-        <HeaderBarIcon
-            className="vc-qk-toolbar-btn"
-            onClick={() => openSearchMembers()}
-            tooltip="Find members (all servers)"
-            icon={SearchGlassIcon}
-        />
+        <Popout
+            position="bottom"
+            align="right"
+            animation={Popout.Animation.SCALE}
+            spacing={8}
+            shouldShow={show}
+            onRequestClose={() => setShow(false)}
+            targetElementRef={buttonRef}
+            renderPopout={({ closePopout }) => <ErrorBoundary><ClownfishHubPopout close={closePopout} /></ErrorBoundary>}
+        >
+            {(_, { isShown }) => (
+                <HeaderBarIcon
+                    ref={buttonRef}
+                    className="vc-qk-toolbar-btn"
+                    onClick={() => setShow(v => !v)}
+                    tooltip={isShown ? null : "Tools: Find Member, Voice & Notifications"}
+                    icon={ClownfishIcon}
+                    selected={isShown}
+                />
+            )}
+        </Popout>
     );
 }
 
@@ -1423,6 +2151,7 @@ export default definePlugin({
         );
     },
 
+
     SearchTrailing({ children }: React.PropsWithChildren) {
         return (
             <>
@@ -1432,6 +2161,14 @@ export default definePlugin({
                 </ErrorBoundary>
             </>
         );
+    },
+
+    getHubTheme() {
+        return getHubTheme();
+    },
+
+    setHubTheme(next: HubTheme) {
+        setHubTheme(next);
     },
 
     async start() {
