@@ -14,7 +14,12 @@ A complete **Vencord** plugin suite for **Discord Desktop** featuring a unified 
 One compact **Clownfish icon** in Discord's top-right titlebar (so long server names never get crowded) opens a **Dark & White mode** command-palette launcher (`↑↓`, `↵`, `ESC`, live search & category pills) for all your tools:
 
 - **Find Member:** Search members by username, nickname, or user ID across every server you're in. Includes a compact discovery home with **Active in Voice & Recent** avatar circles, quick filters (`In Voice`, `Tagged`, `Recent`, `Server`, `Friends`), quick tools (`By ID`, `In VC`, `Bulk`, `Join Log`), and saved **Your Searches**.
+
+![Clownfish Hub & Find Member](screenshots/clownfish-hub.png)
+
 - **Voice Manager:** Lock, hide, claim, rename, set user limits, bulk kick / reject / permit, review a searchable VC join log, auto-detect bot prefixes/dialects, and one-click **✕** reject buttons on voice members and call tiles.
+
+![Voice Manager](screenshots/voice-manager.png)
 
 ![Call view](screenshots/call-view.png)
 
@@ -31,8 +36,12 @@ True server notification, mass-ping, and badge silencer for Discord Desktop — 
 - **Member `@mention` Exclusions (ON/OFF):** Keep real members who directly `@tag` you coming through while blocking `@everyone`, `@here`, and `@role` spam — plus a separate toggle for bot `@mentions`.
 - **Clickable `ⓘ` Info Icons & Dark/White Manager:** Searchable server list, bulk `Kill all` / `Allow all` / `Lock native` / `Ack badges`, optional mobile read-sync (`auto-ack`), and a live **Blocked Log** with jump-to-channel.
 
+![Notifications Killer](screenshots/notifications-killer.png)
+
 ### 🏷 3 · Voice Tagger (`VcTagger`)
 Tag users (or auto-detect keywords from your Discord notes on them), show colored warning badges in voice channels, member lists, and chat, get alerts when tagged users join your VC, and auto-reject them with **VcQuickKick**.
+
+![Voice Tagger](screenshots/voice-tagger.png)
 
 ### 🎙 4 · Voice Changer (`voiceChanger.discordDesktop`)
 Real-time Fish Audio voice relay for Discord voice channels and DM calls via VB-CABLE:
@@ -41,11 +50,15 @@ Real-time Fish Audio voice relay for Discord voice channels and DM calls via VB-
 - Choose your physical microphone and spoken language (`Match my speech`, Arabic, English) directly from the Clownfish Hub.
 - Includes a built-in **Test cable output** check in settings.
 
+![Voice Changer](screenshots/voice-changer.png)
+
 ### 📝 5 · Voice Transcript (`VcTranscriber`)
 Live, private on-device speech-to-text inside Discord:
 
 - Powered by **Moonshine / Whisper** running locally inside Discord — audio never leaves your PC.
 - Shows who said what by nickname with timestamps, plus join/leave events, search/scroll, and 1-click **Copy**.
+
+![Voice Transcript](screenshots/voice-transcript.png)
 
 ### 🔒 6 · SafeSend (`safeSend`)
 Protect your messages in any text channel or DM:
@@ -54,10 +67,14 @@ Protect your messages in any text channel or DM:
 - **Edit logger warning:** Warns before editing and offers **Delete + resend** instead.
 - **Bulk deleter:** Clean up your messages (or everyone's with Manage Messages) by time range in the background.
 
+![SafeSend Showcase](screenshots/safesend-showcase.png)
+
 ![SafeSend](screenshots/safesend.png)
 
 ### 🎨 7 · ColorText (`colorText`)
 Send colored, gradient, or rainbow ANSI text from the chat bar, or render styled text as a PNG image so mobile users see the exact colors too.
+
+![ColorText Showcase](screenshots/colortext-showcase.png)
 
 ![ColorText](screenshots/colortext.png)
 
