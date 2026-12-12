@@ -1,4 +1,4 @@
-# 🐠 Clown Fish — Discord Plugins for Vencord
+# <img src="screenshots/clown-fish.png" width="34" align="absmiddle" alt="Clown Fish" /> Clown Fish — Discord Plugins for Vencord
 
 [![Clown Fish Discord Plugins Overview](screenshots/plugin-overview.gif)](screenshots/plugin-overview.mp4)
 
@@ -8,7 +8,7 @@ A complete **Vencord** plugin suite for **Discord Desktop** featuring a unified 
 
 ---
 
-### 🐠 1 · Clownfish Hub & Find Member (`VcQuickKick`)
+### <img src="screenshots/clown-fish.png" width="20" align="absmiddle" alt="Clown Fish" /> 1 · Clownfish Hub & Find Member (`VcQuickKick`)
 One compact **Clownfish icon** in Discord's top-right titlebar (so long server names never get crowded) opens a **Dark & White mode** command-palette launcher (`↑↓`, `↵`, `ESC`, live search & category pills) for all your tools:
 
 - **Find Member:** Search members by username, nickname, or user ID across every server you're in. Includes a compact discovery home with **Active in Voice & Recent** avatar circles, quick filters (`In Voice`, `Tagged`, `Recent`, `Server`, `Friends`), quick tools (`By ID`, `In VC`, `Bulk`, `Join Log`), and saved **Your Searches**.
