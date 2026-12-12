@@ -4,22 +4,11 @@
 
 > 🎥 **[Watch the full 1080p60 overview video (`plugin-overview.mp4`)](screenshots/plugin-overview.mp4)**
 
-A complete **Vencord** plugin suite for **Discord Desktop** featuring a unified **Clownfish Hub** command palette (**Dark & White mode**), **Notifications Killer**, **Find Member**, **Voice Manager**, **Voice Changer**, **Voice Transcript**, **Voice Tagger**, **SafeSend**, and **ColorText**.
+A complete **8-plugin Vencord suite** for **Discord Desktop**: **Notifications Killer**, **Voice Manager**, **Find Member**, **SafeSend**, **Voice Tagger**, **Voice Changer**, **Voice Transcript**, and **ColorText**.
 
 ---
 
-### <img src="screenshots/clown-fish.png" width="20" align="absmiddle" alt="Clown Fish" /> 1 · Clownfish Hub & Find Member (`VcQuickKick`)
-One compact **Clownfish icon** in Discord's top-right titlebar (so long server names never get crowded) opens a **Dark & White mode** command-palette launcher (`↑↓`, `↵`, `ESC`, live search & category pills) for all your tools:
-
-- **Find Member:** Search members by username, nickname, or user ID across every server you're in. Includes a compact discovery home with **Active in Voice & Recent** avatar circles, quick filters (`In Voice`, `Tagged`, `Recent`, `Server`, `Friends`), quick tools (`By ID`, `In VC`, `Bulk`, `Join Log`), and saved **Your Searches**.
-
-![Clownfish Hub & Find Member](screenshots/clownfish-hub.png)
-
-- **Voice Manager:** Lock, hide, claim, rename, set user limits, bulk kick / reject / permit, review a searchable VC join log, auto-detect bot prefixes/dialects, and one-click **✕** reject buttons on voice members and call tiles.
-
-![Voice Manager](screenshots/voice-manager.png)
-
-### 🔕 2 · Notifications Killer (`notificationsKiller`)
+### 🔕 1 · Notifications Killer (`notificationsKiller`)
 True server notification, mass-ping, and badge silencer for Discord Desktop — fixes the red mention pills and `Suggested` channel pings that still leak through Discord's native mute:
 
 - **Kill per-server or all servers by default** (DMs and friend requests are never blocked).
@@ -30,29 +19,24 @@ True server notification, mass-ping, and badge silencer for Discord Desktop — 
 
 ![Notifications Killer](screenshots/notifications-killer.png)
 
-### 🏷 3 · Voice Tagger (`VcTagger`)
-Tag users (or auto-detect keywords from your Discord notes on them), show colored warning badges in voice channels, member lists, and chat, get alerts when tagged users join your VC, and auto-reject them with **VcQuickKick**.
+### 🎛 2 · Voice Manager (`VcQuickKick`)
+Run your voice channels without typing bot commands:
 
-![Voice Tagger](screenshots/voice-tagger.png)
+- Lock, hide, claim, rename, and set user limits directly from one compact panel.
+- Bulk kick, reject, or permit users (including **Permit removed** & **Permit by ID**), add co-owners, and put one-click **✕** reject buttons right on voice members and call tiles.
+- Automatically detect server VC bot prefixes/dialects (including `Socialize (!voice)`), review a searchable **VC Join Log**, and **Auto-reject tagged users**.
 
-### 🎙 4 · Voice Changer (`voiceChanger.discordDesktop`)
-Real-time Fish Audio voice relay for Discord voice channels and DM calls via VB-CABLE:
+![Voice Manager](screenshots/voice-manager.png)
 
-- Uses **Ahmed (Male, Arabic)** by default or any custom Fish Audio voice model ID.
-- Choose your physical microphone and spoken language (`Match my speech`, Arabic, English) directly from the Clownfish Hub.
-- Includes a built-in **Test cable output** check in settings.
+### 🔍 3 · Find Member (`VcQuickKick`)
+Search members by display name, username, or user ID across every server you're in:
 
-![Voice Changer](screenshots/voice-changer.png)
+- Compact **Dark & White mode** discovery UI showing **Active in Voice & Recent** avatar circles, live **Recent Met** list with channel names, and one-click **Go to VC**, **Mention**, and **Profile** buttons.
+- Includes **Quick Filters** (`In Voice`, `Tagged`, `Recent`, `Server`, `Friends`), **Quick Tools** (`By ID`, `In VC`, `Bulk`, `Join Log`), and saved **Your Searches**.
 
-### 📝 5 · Voice Transcript (`VcTranscriber`)
-Live, private on-device speech-to-text inside Discord:
+![Find Member](screenshots/find-member.png)
 
-- Powered by **Moonshine / Whisper** running locally inside Discord — audio never leaves your PC.
-- Shows who said what by nickname with timestamps, plus join/leave events, search/scroll, and 1-click **Copy**.
-
-![Voice Transcript](screenshots/voice-transcript.png)
-
-### 🔒 6 · SafeSend (`safeSend`)
+### 🔒 4 · SafeSend (`safeSend`)
 Protect your messages in any text channel or DM:
 
 - **Self-destruct timer:** Automatically delete your messages after `10s`, `1m`, `5m`, `1h`, or `24h` (persisted across restarts).
@@ -61,7 +45,29 @@ Protect your messages in any text channel or DM:
 
 ![SafeSend](screenshots/safesend-showcase.png)
 
-### 🎨 7 · ColorText (`colorText`)
+### 🏷 5 · Voice Tagger (`VcTagger`)
+Tag users (or auto-detect keywords from your Discord notes on them), show colored warning badges in voice channels, member lists, and chat, get alerts when tagged users join your VC, and auto-reject them with **VcQuickKick**.
+
+![Voice Tagger](screenshots/voice-tagger.png)
+
+### 🎙 6 · Voice Changer (`voiceChanger.discordDesktop`)
+Real-time Fish Audio voice relay for Discord voice channels and DM calls via VB-CABLE:
+
+- Uses **Ahmed (Male, Arabic)** by default or any custom Fish Audio voice model ID.
+- Choose your physical microphone and spoken language (`Match my speech`, Arabic, English) directly from the header launcher.
+- Includes auto-pause on mute/deafen and a built-in **Test cable output** check in settings.
+
+![Voice Changer](screenshots/voice-changer.png)
+
+### 📝 7 · Voice Transcript (`VcTranscriber`)
+Live, private on-device speech-to-text inside Discord:
+
+- Powered by **Moonshine / Whisper** running locally inside Discord — audio never leaves your PC.
+- Shows who said what by nickname with timestamps, plus join/leave events, search/scroll, and 1-click **Copy**.
+
+![Voice Transcript](screenshots/voice-transcript.png)
+
+### 🎨 8 · ColorText (`colorText`)
 Send colored, gradient, or rainbow ANSI text from the chat bar, or render styled text as a PNG image so mobile users see the exact colors too.
 
 ![ColorText](screenshots/colortext-showcase.png)
@@ -102,9 +108,9 @@ pnpm inject
 ```
 
 **4.** Fully quit Discord and reopen it. Go to **Settings → Vencord → Plugins** and enable:
-- **VcQuickKick** *(includes the Clownfish Hub, Find Member & Voice Manager)*
 - **Notifications Killer**
-- **VcTagger**, **VcTranscriber**, **VoiceChanger**, **SafeSend**, **ColorText**
+- **VcQuickKick** *(includes Voice Manager & Find Member)*
+- **SafeSend**, **VcTagger**, **VoiceChanger**, **VcTranscriber**, **ColorText**
 
 > **Already have Vencord?** Run step 2's `Copy-Item`, then `pnpm build`, and restart Discord. Your settings and themes are kept.
 
